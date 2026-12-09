@@ -45,6 +45,37 @@ namespace SplatStream
 	 * OutError on failure. Peak memory is roughly 12 bytes per source splat on
 	 * top of the source data itself.
 	 */
+	/**
+	 * Import transform applied while streaming. Kept as plain integers so the
+	 * packer does not depend on the editor's swizzle enum.
+	 * Axis codes: 0 = X, 1 = Y, 2 = Z, 3 = -X, 4 = -Y, 5 = -Z.
+	 */
+	struct FStreamTransform
+	{
+		float ScaleFactor = 100.0f;
+		int32 Swizzle[3] = { 2, 0, 4 };
+		bool bGammaCorrection = false;
+		bool bOpacityAsAlpha = false;
+	};
+
+	/**
+	 * Builds a pack straight from a binary little endian PLY without ever holding
+	 * the whole scene in memory: one pass for bounds, one pass that spills records
+	 * into per-cell files, then one pass per cell. Peak memory is bounded by the
+	 * cell size, so a billion splats can be packed on a normal workstation.
+	 *
+	 * Only the standard 3DGS attribute set is read (positions, DC colour or rgb,
+	 * opacity, scale, rotation); higher order SH and normals are ignored, which
+	 * matches what a stream pack stores.
+	 */
+	SPLATRENDERERCORE_API bool BuildPackFromPly(
+		const FString& PlyPath,
+		const FString& OutputPath,
+		const FBuildSettings& Settings,
+		const FStreamTransform& Transform,
+		FBuildStats& OutStats,
+		FString& OutError);
+
 	SPLATRENDERERCORE_API bool BuildPack(
 		const FGaussianSplatData& Source,
 		const FString& OutputPath,

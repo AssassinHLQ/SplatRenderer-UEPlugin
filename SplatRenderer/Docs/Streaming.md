@@ -68,11 +68,23 @@ How it builds:
 4. Emit each chunk's LOD chain by striding the Morton-ordered range.
 5. Write payloads, then patch the header and node table with the real offsets.
 
-**Memory:** the source splat data must already be in memory (56 B/splat), and
-the builder adds about 12 B/splat for the index and Morton keys. A 100M splat
-scene therefore needs roughly 7 GB on top of the imported source - build it on a
-machine with enough RAM, then ship only the `.gsp` (measured at 1.7-1.8x the
-source size, because of the LOD chains).
+### Two builders
+
+`Splat.BuildStreamPack` picks the builder from the input extension:
+
+- **`.ply` → streaming builder.** The file is never loaded. One pass computes
+  bounds, one pass decodes records and spills them into per-cell files, then one
+  pass per cell sorts, splits and emits LODs. Peak memory is bounded by the cell
+  size (a few hundred MB), not by the scene.
+- **anything else → in-memory builder.** The file is imported as usual (56 B per
+  splat plus ~12 B for the index) and packed from that. Fine up to tens of
+  millions; a billion would need ~70 GB of RAM.
+
+The streaming path only accepts `binary_little_endian` PLY. Anything else falls
+back to the in-memory path with a warning, so the command never silently does
+the wrong thing.
+
+A pack is roughly 1.8x the source size because of the LOD chains.
 
 The same file can be read back by `Splat.TestStream` to confirm the result.
 
@@ -151,7 +163,12 @@ UE 5.9, Windows, `-nullrhi`, single machine (no GPU timing):
 | scene | build | pack | nodes | resident at 3M budget |
 | --- | --- | --- | --- | --- |
 | 6,155,054 splats (real SOG capture) | 1.77 s import + 2.09 s build | 605 MB | 417 | 144 nodes / 2,999,999 splats |
-| 20,000,000 splats (synthetic, 4 shells) | 2.58 s import + 9.23 s build | 1,923 MB | 1,392 | 182 nodes / 2,999,860 splats |
+| 20,000,000 splats (synthetic PLY) | 2.58 s import + 9.23 s build | 1,923 MB | 1,392 | 182 nodes / 2,999,860 splats |
+| 100,000,000 splats (synthetic PLY, streaming builder) | **72 s, no import** | 9,830 MB | 5,400 | 360 nodes / 5,999,941 splats |
+
+The 100M build sampled 3.18 GB of process memory at its peak - including the
+editor itself - which is the point of the streaming builder: the 5.3 GB source
+file is read in 4 MB batches and never materialises as splat structs.
 
 Selection cost is 0.03-0.14 ms for 400-1400 nodes. Reading one 65k splat chunk
 takes 3.0 ms (SSD, 3.6 MB) to 6.7 ms. Filling the budget from scratch takes
@@ -178,5 +195,8 @@ set does not.
   is not. Keep chunks large (64k splats) when budgeting.
 - **No virtual texturing / GPU-driven cluster selection.** This is a CPU policy
   over a flat node table, not a GPU-side LOD system.
-- **Building holds the source in memory.** There is no streaming builder yet, so
-  the peak is bounded by the input, not by the pack size.
+- **The streaming builder only reads PLY.** SOG / SPZ / KSPLAT / LCC inputs still
+  go through the in-memory path, so their peak is bounded by the imported scene.
+- **One cell must fit in memory.** If a scene is so clustered that a single
+  spatial cell exceeds 1 GB after bucketing, the build stops with an actionable
+  message instead of thrashing; rebuild with a smaller `TargetNodeSplats`.

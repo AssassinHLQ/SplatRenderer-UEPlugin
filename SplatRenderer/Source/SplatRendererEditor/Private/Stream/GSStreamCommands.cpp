@@ -68,53 +68,88 @@ namespace
 		{
 			Settings.MaxLods = FCString::Atoi(*CleanArgument(Args[3]));
 		}
-
-		UCSGaussianSplatImportData* ImportOptions = NewObject<UCSGaussianSplatImportData>();
-		ImportOptions->AddToRoot();
-
-		// Commandlets have no import dialog, so pick sane defaults: metres to
-		// centimetres, Z-up swizzle, no normals (the pack can still carry them).
-		ImportOptions->ScaleFactor = 100.0f;
-		ImportOptions->Swizzle = { ECSGSplatSwizzleAxis::Z, ECSGSplatSwizzleAxis::X, ECSGSplatSwizzleAxis::Yn };
-		ImportOptions->bEstimateNormals = false;
-		ImportOptions->bPopulateMRWithDefault = false;
-		ImportOptions->LccLod = Args.Num() > 4 ? FCString::Atoi(*CleanArgument(Args[4])) : 0;
-
-		happly::PLYData* PlyData = nullptr;
-		if (!GSplatImporter::ParseAny(InputPath, *ImportOptions, &PlyData))
-		{
-			UE_LOG(LogGSStreamCommand, Error, TEXT("Failed to parse '%s'"), *InputPath);
-			if (PlyData) { delete PlyData; }
-			ImportOptions->RemoveFromRoot();
-			return;
-		}
-
-		FGaussianSplatData Source;
-		const double ImportStart = FPlatformTime::Seconds();
-		const bool bImported = GSplatImporter::ImportAny(*ImportOptions, InputPath, PlyData, Source);
-		const double ImportSeconds = FPlatformTime::Seconds() - ImportStart;
-
-		if (PlyData)
-		{
-			delete PlyData;
-		}
-		ImportOptions->RemoveFromRoot();
-
-		if (!bImported)
-		{
-			UE_LOG(LogGSStreamCommand, Error, TEXT("Failed to import '%s'"), *InputPath);
-			return;
-		}
-
-		UE_LOG(LogGSStreamCommand, Display, TEXT("Imported %u splats from '%s' in %.2fs"),
-			Source.SplatCount, *FPaths::GetCleanFilename(InputPath), ImportSeconds);
+		const int32 LccLod = Args.Num() > 4 ? FCString::Atoi(*CleanArgument(Args[4])) : 0;
 
 		SplatStream::FBuildStats Stats;
 		FString Error;
-		if (!SplatStream::BuildPack(Source, OutputPath, Settings, Stats, Error))
+		bool bBuilt = false;
+
+		// A PLY can be packed without ever loading it: bounds pass, bucketing pass
+		// and one pass per spatial cell. This is the path that scales to hundreds
+		// of millions of splats (and beyond) on a normal workstation.
+		if (FPaths::GetExtension(InputPath).ToLower() == TEXT("ply"))
 		{
-			UE_LOG(LogGSStreamCommand, Error, TEXT("Build failed: %s"), *Error);
-			return;
+			SplatStream::FStreamTransform Transform;
+			Transform.ScaleFactor = 100.0f;
+			Transform.Swizzle[0] = 2; // Z
+			Transform.Swizzle[1] = 0; // X
+			Transform.Swizzle[2] = 4; // -Y
+			Transform.bGammaCorrection = false;
+			Transform.bOpacityAsAlpha = false;
+
+			const double StreamStart = FPlatformTime::Seconds();
+			bBuilt = SplatStream::BuildPackFromPly(InputPath, OutputPath, Settings, Transform, Stats, Error);
+
+			if (bBuilt)
+			{
+				UE_LOG(LogGSStreamCommand, Display, TEXT("Packed '%s' in %.1fs without loading the scene"),
+					*FPaths::GetCleanFilename(InputPath), FPlatformTime::Seconds() - StreamStart);
+			}
+			else
+			{
+				UE_LOG(LogGSStreamCommand, Warning,
+					TEXT("Streaming PLY build failed (%s); falling back to the in-memory importer."), *Error);
+				Error.Reset();
+			}
+		}
+
+		if (!bBuilt)
+		{
+			UCSGaussianSplatImportData* ImportOptions = NewObject<UCSGaussianSplatImportData>();
+			ImportOptions->AddToRoot();
+
+			// Commandlets have no import dialog, so pick sane defaults: metres to
+			// centimetres, Z-up swizzle, no normals (the pack can still carry them).
+			ImportOptions->ScaleFactor = 100.0f;
+			ImportOptions->Swizzle = { ECSGSplatSwizzleAxis::Z, ECSGSplatSwizzleAxis::X, ECSGSplatSwizzleAxis::Yn };
+			ImportOptions->bEstimateNormals = false;
+			ImportOptions->bPopulateMRWithDefault = false;
+			ImportOptions->LccLod = LccLod;
+
+			happly::PLYData* PlyData = nullptr;
+			if (!GSplatImporter::ParseAny(InputPath, *ImportOptions, &PlyData))
+			{
+				UE_LOG(LogGSStreamCommand, Error, TEXT("Failed to parse '%s'"), *InputPath);
+				if (PlyData) { delete PlyData; }
+				ImportOptions->RemoveFromRoot();
+				return;
+			}
+
+			FGaussianSplatData Source;
+			const double ImportStart = FPlatformTime::Seconds();
+			const bool bImported = GSplatImporter::ImportAny(*ImportOptions, InputPath, PlyData, Source);
+			const double ImportSeconds = FPlatformTime::Seconds() - ImportStart;
+
+			if (PlyData)
+			{
+				delete PlyData;
+			}
+			ImportOptions->RemoveFromRoot();
+
+			if (!bImported)
+			{
+				UE_LOG(LogGSStreamCommand, Error, TEXT("Failed to import '%s'"), *InputPath);
+				return;
+			}
+
+			UE_LOG(LogGSStreamCommand, Display, TEXT("Imported %u splats from '%s' in %.2fs"),
+				Source.SplatCount, *FPaths::GetCleanFilename(InputPath), ImportSeconds);
+
+			if (!SplatStream::BuildPack(Source, OutputPath, Settings, Stats, Error))
+			{
+				UE_LOG(LogGSStreamCommand, Error, TEXT("Build failed: %s"), *Error);
+				return;
+			}
 		}
 
 		// Reopen what we just wrote: a pack that does not read back is worthless.
