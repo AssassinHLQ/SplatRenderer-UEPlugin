@@ -19,3 +19,19 @@ release-packages/
 FilterPlugin.ini
 
 # Plugin source is part of this repository since 2.0 (source distribution).
+
+# Development workspace scratch (this folder is also the working directory)
+_build/
+_extract/
+work/
+_fixtures/
+TestProj/
+_remote/
+.workbuddy/
+*.log
+
+# Project status notes, not part of the plugin
+RESUME.md
+
+# Project status notes, not part of the plugin
+RESUME.md
