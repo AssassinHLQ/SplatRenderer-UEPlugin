@@ -1,0 +1,13 @@
+* text=auto
+
+# Unreal assets and binaries
+*.uasset binary
+*.umap binary
+*.upk binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.dll binary
+*.pdb binary
+*.lib binary

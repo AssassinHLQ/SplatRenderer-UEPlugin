@@ -1,6 +1,8 @@
+# Unreal build output
 Intermediate/
 DerivedDataCache/
 Saved/
+Binaries/
 *.sln
 *.suo
 *.opensdf
@@ -11,10 +13,9 @@ Saved/
 # Third-party reference plugins (large binaries, not ours)
 ref/
 
-# Source code (private, not for public release)
-SplatRenderer/Source/
-
 # Build output and release packages
 builds/
 release-packages/
 FilterPlugin.ini
+
+# Plugin source is part of this repository since 2.0 (source distribution).

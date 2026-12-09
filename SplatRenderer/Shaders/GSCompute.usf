@@ -1,0 +1,488 @@
+#include "/Engine/Private/Common.ush"
+#include "/Engine/Private/Quaternion.ush"
+#include "/Engine/Private/OctahedralCommon.ush"
+#include "/Engine/Private/ComputeShaderUtils.ush"
+#include "/Engine/Private/VelocityCommon.ush"
+
+#include "/Engine/Generated/GeneratedUniformBuffers.ush"
+
+// For frustum & occlusion culling
+#include "/Engine/Private/Nanite/NaniteHZBCull.ush"
+
+#include "Shared/GaussiansDefinitions.h"
+
+#ifndef ENABLE_RELIGHTING
+#define ENABLE_RELIGHTING true
+#endif
+
+
+// Check isnan(value) before use.
+uint order_preserving_float_map(float value)
+{
+    // For negative values, the mask becomes 0xffffffff.
+    // For positive values, the mask becomes 0x80000000.
+    uint uvalue = asuint(value);
+    uint mask = -int(uvalue >> 31) | 0x80000000;
+    return uvalue ^ mask;
+}
+
+float inverse_order_preserving_float_map(uint value)
+{
+    // If the msb is set, the mask becomes 0x80000000.
+    // If the msb is unset, the mask becomes 0xffffffff.
+    uint mask = ((value >> 31) - 1) | 0x80000000;
+    return asfloat(value ^ mask);
+}
+
+
+uint PackNormal(float3 Normal)
+{
+	float2 OctahedronDirection = UnitVectorToOctahedron(Normal);
+	return (f32tof16(OctahedronDirection.x) << 16) | f32tof16(OctahedronDirection.y);
+}
+
+float3 UnpackNormal(uint PackedNormal)
+{
+	return OctahedronToUnitVector(float2(f16tof32(PackedNormal >> 16), f16tof32(PackedNormal)));
+}
+
+uint PackMetallicRoughness(float2 MetallicRoughness)
+{
+	return (f32tof16(saturate(MetallicRoughness.x)) << 16) | f32tof16(saturate(MetallicRoughness.y));
+}
+
+float2 UnpackMetallicRoughness(uint PackedMR)
+{
+	return float2(f16tof32(PackedMR >> 16), f16tof32(PackedMR));
+}
+
+uint2 PackVelocity(float3 Velocity)
+{
+	return uint2(
+		PackNormal(normalize(Velocity)),
+		asuint(length(Velocity))
+	);
+}
+
+float3 UnpackVelocity(uint2 PackedVelocity)
+{
+	return UnpackNormal(PackedVelocity.x) * asfloat(PackedVelocity.y);
+}
+
+Buffer<uint> SplatIndexBuffer;
+Buffer<uint> SplatIndexCounter;
+
+RWBuffer<uint> Counter;
+
+RWBuffer<float2> OutSSPositions;
+RWBuffer<float4> OutSSScale;
+RWStructuredBuffer<float3> OutConic;
+RWBuffer<float4> OutColorOpacity;
+
+#if ENABLE_RELIGHTING
+RWBuffer<uint> OutNormal; // Octahedron encoding 16bpc
+RWBuffer<uint> OutMetallicRoughness;
+RWBuffer<uint2> OutSSVelocity;
+#endif
+
+RWBuffer<uint> OutDepth;
+RWBuffer<uint> OutGaussianIDX;
+
+// Capacity of buffers holding gaussian properties
+uint BufferCapacity;
+
+float SplatScaleMultiplier;
+float SplatOpacityThreshold;
+
+
+float3x3 VecToScaleMatrix(in float3 Scale)
+{
+	return float3x3(
+		Scale.x, 0.0f, 0.0f,
+		0.0f, Scale.y, 0.0f,
+		0.0f, 0.0f, Scale.z
+	);
+}
+
+// Mixed Rendering Pipeline
+// 1. GSPrepass
+// 2. Sort by view depth
+// 3. SplatRasterization (VS+PS) - Renders each splat as a billboard, writing out the depth and color of each splat to the GBuffer
+
+#ifndef THREADGROUP_SIZE_1D
+#define THREADGROUP_SIZE_1D 1
+#endif
+
+groupshared uint GS_NumSplats;
+groupshared uint GS_OutBufferStartIndex;
+
+groupshared float2 GS_SSPositions[THREADGROUP_SIZE_1D];
+groupshared float4 GS_SSScale[THREADGROUP_SIZE_1D];
+groupshared float3 GS_Conic[THREADGROUP_SIZE_1D];
+groupshared float4 GS_ColorOpacity[THREADGROUP_SIZE_1D];
+
+#if ENABLE_RELIGHTING
+groupshared uint GS_Normal[THREADGROUP_SIZE_1D];
+groupshared uint GS_MetallicRoughness[THREADGROUP_SIZE_1D];
+groupshared uint2 GS_SSVelocity[THREADGROUP_SIZE_1D];
+#endif
+
+groupshared uint GS_Depth[THREADGROUP_SIZE_1D];
+
+
+[numthreads(THREADGROUP_SIZE_1D, 1, 1)]
+void GSPrepass(uint3 DispatchThreadId : SV_DispatchThreadID, uint3 GroupId : SV_GroupID, uint GroupIndex : SV_GroupIndex)
+{
+	if (DispatchThreadId.x == 0)
+	{
+		Counter[0] = 4; // 4 vertices for a quad in a triangle strip
+	}
+
+	uint SplatIndex = (uint)-1;
+	if (DispatchThreadId.x < SplatIndexCounter[0])
+	{
+		SplatIndex = SplatIndexBuffer[DispatchThreadId.x];
+	}
+
+	if (GroupIndex == 0)
+	{
+		GS_NumSplats = 0;
+	}
+
+	GroupMemoryBarrierWithGroupSync();
+
+	//Terminate if we are outside the bounds of our input data
+	if (SplatIndex < GSResources.SplatCount && GSResources.SHAndOpacities[SplatIndex].a > SplatOpacityThreshold)
+    {
+	    float3 LocalPosition = GSResources.Positions[SplatIndex];
+	    float4 TranslatedWorldPosition = DFTransformLocalToTranslatedWorld(LocalPosition, MakeDFMatrix4x3(Primitive.PositionHigh, Primitive.LocalToRelativeWorld), PrimaryView.PreViewTranslation);
+		float4 PrevTranslatedWorldPosition = DFTransformLocalToTranslatedWorld(LocalPosition, MakeDFMatrix4x3(Primitive.PositionHigh, Primitive.PreviousLocalToRelativeWorld), PrimaryView.PrevPreViewTranslation);
+
+		float3x3 ScaleMatrix = VecToScaleMatrix(GSResources.Scales[SplatIndex] * Primitive.NonUniformScale.xyz * Primitive.NonUniformScale.xyz * SplatScaleMultiplier);
+		float3x3 RotationMatrix = mul((float3x3) Primitive.RelativeWorldToLocal, QuatToMatrix(GSResources.Orientations[SplatIndex]));
+
+		// Calculate covariance matrix
+		float3x3 T = mul(RotationMatrix, ScaleMatrix);
+		float3x3 Covariance3D = mul(T, transpose(T));
+
+		// Power iteration to find the largest eigenvalue
+		float3 v = float3(1.0f, 0.0f, 0.0f);
+		float MajorEigenvalue = 0.0f;
+
+		UNROLL
+    	for (int i = 0; i < 4; ++i)
+		{
+			v = mul(v, Covariance3D);
+			float v_length = length(v);
+			if (v_length > 1e-6)
+			{
+				v = v / v_length;
+
+				MajorEigenvalue = v_length;
+			}
+		}
+
+		// Compute a safe box extent for frustum culling (original 3DGS paper used same radius):
+		// = 3.0f * sqrt(major_variance)
+		// Factor of 100 converts back to Unreal units
+		float3 WorldSpaceExtent = 300.0f * sqrt(MajorEigenvalue);
+
+		bool bVisible = true;
+
+		// Frustum cull individual splats
+		FFrustumCullData FrustumCullData = BoxCullFrustum(
+			TranslatedWorldPosition.xyz,
+			WorldSpaceExtent,
+			PrimaryView.TranslatedWorldToClip,
+			PrimaryView.ViewToClip,
+			false,
+			true,
+			false
+		);
+		bVisible &= FrustumCullData.bIsVisible;
+
+		if (bVisible)
+		{
+			// Fixes all the maths...
+			TranslatedWorldPosition.xyz *= 0.01f;
+
+			float4 ViewPosition = mul(TranslatedWorldPosition, PrimaryView.TranslatedWorldToView);
+			float4 ClipPosition = mul(ViewPosition, PrimaryView.ViewToClip);
+			ClipPosition /= ClipPosition.w;
+
+		    // Calculate Jacobian matrix based off of projection matrix
+			// Jacobian calculation based off of https://jtstephens18.github.io/posts/Building-a-Gaussian-Splatting-Renderer-In-OpenGL/
+			float FocalZ = PrimaryView.ViewSizeAndInvSize.y / (2.0f * PrimaryView.TanAndInvTanHalfFOV.y);
+
+			float LimX = 1.3f * PrimaryView.TanAndInvTanHalfFOV.x;
+			float LimY = 1.3f * PrimaryView.TanAndInvTanHalfFOV.y;
+
+			float TxTz = ViewPosition.x / ViewPosition.z;
+			float TyTz = ViewPosition.y / ViewPosition.z;
+
+			// Clamped versions of TxTz and TyTz 
+			float Tx = min(LimX, max(-LimX, TxTz)) * ViewPosition.z;
+			float TY = min(LimY, max(-LimY, TyTz)) * ViewPosition.z;
+
+			float3x3 J = float3x3(
+		        FocalZ / ViewPosition.z,    0.0f,                       -(FocalZ * Tx) / (ViewPosition.z * ViewPosition.z),
+		        0.0f,                       FocalZ / ViewPosition.z,    -(FocalZ * TY) / (ViewPosition.z * ViewPosition.z),
+				0.0f,                       0.0f,                       0.0f
+			);
+
+			float3x3 JW = mul(J, transpose((float3x3) PrimaryView.TranslatedWorldToView));
+			float3x3 Covariance2D = mul(JW, mul(transpose(Covariance3D), transpose(JW)));
+
+            float X = Covariance2D[0][0] + 0.3f;
+            float Y = Covariance2D[1][1] + 0.3f;
+			float Covariance = Covariance2D[0][1];
+
+		    // Determine conic for the splat
+			float Determinant = X * Y - Covariance * Covariance;
+			float3 Conic = float3(Y, Covariance, X) / Determinant;
+
+		    // Finally calculate the bounds of a screenspace quad that will be rasterized for this splat
+			float Mid = (X + Y);
+			float Delta = length(float2((X - Y), (2 * Covariance)));
+			
+		    float Lambda1 = 0.5f * (Mid + Delta);
+		    float Lambda2 = 0.5f * (Mid - Delta);
+
+		    if (Lambda2 > 0.0f)
+		    {
+				float2 DiagonalVector = normalize(float2((Covariance - Y + Lambda1), (-X + Covariance + Lambda1)));
+				float2 MajorAxis = min(3 * sqrt(Lambda1), 1024.0f) * DiagonalVector;
+				float2 MinorAxis = min(3 * sqrt(Lambda2), 1024.0f) * float2(DiagonalVector.y, -DiagonalVector.x);
+				
+				float2 MajorAxisMultiplier = MajorAxis / (PrimaryView.ViewSizeAndInvSize.xy * 0.5f);
+				float2 MinorAxisMultiplier = MinorAxis / (PrimaryView.ViewSizeAndInvSize.xy * 0.5f);
+
+				// More precise culling: check if screen space quad is on-screen
+				float2 Max = ClipPosition.xy + (abs(MinorAxisMultiplier) + abs(MajorAxisMultiplier));
+				float2 Min = ClipPosition.xy - (abs(MinorAxisMultiplier) + abs(MajorAxisMultiplier));
+
+				bVisible = all(and(Min < 1.0f, Max.x > -1.0f));
+
+				// Cull against HZB
+				if (bVisible)
+				{
+					// Multiply by 100 again to convert to Unreal units
+					float Depth = ConvertToDeviceZ(100.0f * ViewPosition.z);
+					FScreenRect ScreenRect = GetScreenRect(int4(0, 0, HZBViewSize), float3(Min, Depth), float3(Max, Depth), 4);
+					bVisible &= IsVisibleHZB(ScreenRect, true);
+				}
+
+		    	if (bVisible)
+				{
+					// Write splat properties to groupshared memory
+					uint Index;
+					InterlockedAdd(GS_NumSplats, 1, Index);
+
+					GS_SSPositions[Index] = ClipPosition.xy;
+					GS_SSScale[Index] = float4(MajorAxisMultiplier, MinorAxisMultiplier);
+					GS_Conic[Index] = Conic;
+	        
+					GS_ColorOpacity[Index] = GSResources.SHAndOpacities[SplatIndex];
+
+					GS_Depth[Index] = order_preserving_float_map(ViewPosition.z);
+
+#if ENABLE_RELIGHTING
+					float3 WorldSpaceNormal = mul((float3x3) Primitive.RelativeWorldToLocal, GSResources.Normals[SplatIndex]);
+					GS_Normal[Index] = PackNormal(WorldSpaceNormal);
+					GS_MetallicRoughness[Index] = PackMetallicRoughness(GSResources.MetallicRoughness[SplatIndex]);
+
+					// Calculate screenspace velocity
+					float4 CurrentClipPosition = mul(float4(TranslatedWorldPosition.xyz * 100.0f, 1.0f), PrimaryView.TranslatedWorldToClip);
+					CurrentClipPosition /= CurrentClipPosition.w;
+					CurrentClipPosition.xy -= PrimaryView.TemporalAAJitter.xy;
+
+					float4 PreviousClipPosition = mul(PrevTranslatedWorldPosition, PrimaryView.PrevTranslatedWorldToClip);
+					PreviousClipPosition /= PreviousClipPosition.w;
+					PreviousClipPosition.xy -= PrimaryView.TemporalAAJitter.zw;
+
+					float3 Velocity = float3(CurrentClipPosition.xyz - PreviousClipPosition.xyz);
+
+					GS_SSVelocity[Index] = PackVelocity(Velocity);
+#endif
+				}
+			}
+		}
+    }
+
+	GroupMemoryBarrierWithGroupSync();
+
+    // Output properties of screenspace quad and projected gaussians
+
+	// Allocate space in global buffer
+	if (GroupIndex == 0 && GS_NumSplats > 0)
+	{
+		InterlockedAdd(Counter[1], GS_NumSplats, GS_OutBufferStartIndex);
+		if (GS_OutBufferStartIndex >= BufferCapacity)
+		{
+			uint Dummy;
+			InterlockedExchange(Counter[1], BufferCapacity, Dummy);
+
+			GS_NumSplats = 0;
+		}
+	}
+
+	GroupMemoryBarrierWithGroupSync();
+
+	if (GroupIndex < GS_NumSplats)
+	{
+		uint Idx = GS_OutBufferStartIndex + GroupIndex;
+
+		OutSSPositions[Idx] = GS_SSPositions[GroupIndex];
+		OutSSScale[Idx] = GS_SSScale[GroupIndex];
+		OutConic[Idx] = GS_Conic[GroupIndex];
+        
+		OutGaussianIDX[Idx] = Idx;
+		OutColorOpacity[Idx] = GS_ColorOpacity[GroupIndex];
+
+		OutDepth[Idx] = GS_Depth[GroupIndex];
+
+#if ENABLE_RELIGHTING
+		OutNormal[Idx] = GS_Normal[GroupIndex];
+		OutMetallicRoughness[Idx] = GS_MetallicRoughness[GroupIndex];
+		OutSSVelocity[Idx] = GS_SSVelocity[GroupIndex];
+#endif
+	}
+}
+
+Buffer<float2> VS_SSPositions;
+Buffer<float4> VS_SSScale;
+StructuredBuffer<float3> VS_Conic;
+
+Buffer<float4> VS_ColorOpacity;
+
+Buffer<uint> VS_Depth;
+
+#if ENABLE_RELIGHTING
+Buffer<uint> VS_MetallicRoughness;
+Buffer<uint> VS_Normal; // Octahedron encoding 16bpc
+Buffer<uint2> VS_SSVelocity;
+#endif
+
+Buffer<uint> VS_GaussianIDX;
+
+struct FOutVertex
+{
+	float4 Position : SV_POSITION;
+	float2 Mean : MEAN;
+
+    float3 Color : COLOR;
+	float3 Conic : CONIC;
+    float Opacity : OPACITY;
+
+	float DeviceZ : DEPTH;
+
+#if ENABLE_RELIGHTING
+    float2 MR : METALLICROUGHNESS;
+    float3 Normal : NORMAL_MEAN;
+	float3 Velocity : VELOCITY_MEAN;
+#else
+	// For velocity calculation
+	float3 TranslatedWorldPosition : WORLDPOS;
+#endif
+};
+
+
+static float2 Quad[4] =
+{
+	float2(-1, -1),
+	float2(-1, 1),
+	float2(1, -1),
+	float2(1, 1)
+};
+
+FOutVertex GSSplatting_VS(uint GlobalVertexId : SV_VertexID, uint InstanceID : SV_InstanceID )
+{
+    uint Index = VS_GaussianIDX[InstanceID];
+
+    FOutVertex Output;
+
+    Output.Color = VS_ColorOpacity[Index].rgb;
+    Output.Opacity = VS_ColorOpacity[Index].a;
+
+    float3 Conic = VS_Conic[Index];
+	Output.Conic = float3(-0.5 * Conic.x, -Conic.y, -0.5 * Conic.z);
+
+    float4 QuadScale = VS_SSScale[Index];
+    float2 ScreenSpacePos = VS_SSPositions[Index];
+    float2 Vertex = Quad[GlobalVertexId];
+
+	Output.Mean = float2((float2(ScreenSpacePos.x, -ScreenSpacePos.y) + 1) * 0.5f * PrimaryView.ViewSizeAndInvSize.xy);
+    Output.Position = float4(ScreenSpacePos.xy + (Vertex.x * QuadScale.zw + Vertex.y * QuadScale.xy), 0, 1);
+
+    // Must invert bits for unlit splats as they are sorted in opposite order
+	float SceneDepth = inverse_order_preserving_float_map(VS_Depth[InstanceID]);
+	// Multiply by 100 to convert to centimetres
+	Output.DeviceZ = ConvertToDeviceZ(100.0f * SceneDepth);
+
+#if ENABLE_RELIGHTING
+	Output.MR = UnpackMetallicRoughness(VS_MetallicRoughness[Index]);
+	Output.Normal = UnpackNormal(VS_Normal[Index]);
+	Output.Velocity = UnpackVelocity(VS_SSVelocity[Index]);
+#else
+	float4 TranslatedWorldPos = mul(float4(ScreenSpacePos, Output.DeviceZ, 1.0f), PrimaryView.ClipToTranslatedWorld);
+	Output.TranslatedWorldPosition = TranslatedWorldPos.xyz / TranslatedWorldPos.w;
+#endif
+
+    return Output;
+}
+
+struct FRTOut
+{
+    float4 Color : SV_Target0;
+    
+#if ENABLE_RELIGHTING
+    float4 Normal : SV_Target1;
+	float4 DeviceZMetallicRoughness : SV_Target2;
+	float4 Velocity : SV_Target3;
+#else
+    float4 Velocity : SV_Target1;
+#endif
+	float DeviceZ : SV_Depth;
+};
+ 
+FRTOut GSSplatting_PS(FOutVertex Input)
+{
+	FRTOut Output;
+
+    float2 DistanceFromMean = (Input.Mean.xy - Input.Position.xy);
+
+    float Power = dot(Input.Conic.xzy, float3(DistanceFromMean * DistanceFromMean, DistanceFromMean.x * DistanceFromMean.y));
+    float Alpha = exp(Power) * Input.Opacity;
+
+	Output.Color = float4(Input.Color, 1) * Alpha;
+
+#if ENABLE_RELIGHTING
+    Output.Normal = float4(Input.Normal, 1) * Alpha;
+	Output.DeviceZMetallicRoughness = float4(Input.DeviceZ, Input.MR, 1) * Alpha;
+
+	Output.Velocity = float4(Input.Velocity, 1) * Alpha;
+
+#else
+	// Must write out velocity for TAA/TSR for unlit splats, as they do not write depth information where velocity can be reconstructed from
+	float2 ClipPos = ((Input.Mean.xy * PrimaryView.ViewSizeAndInvSize.zw * 2.0f) - 1.0f) * float2(1.0f, -1.0f);
+
+	// Calculate previous clip position from world position
+	float3 PrevTranslatedWorldPos = Input.TranslatedWorldPosition + DFSubtractDemote(PrimaryView.PrevPreViewTranslation, PrimaryView.PreViewTranslation);
+	float4 PrevClipPos = mul(float4(PrevTranslatedWorldPos, 1.0f), PrimaryView.PrevTranslatedWorldToClip);
+	PrevClipPos.xyz /= PrevClipPos.w;
+
+	// Remove jitter
+	ClipPos -= PrimaryView.TemporalAAJitter.xy;
+	PrevClipPos.xy -= PrimaryView.TemporalAAJitter.zw;
+
+	float3 Velocity = float3(ClipPos - PrevClipPos.xy, Input.DeviceZ - PrevClipPos.z);
+
+	Output.Velocity = EncodeVelocityToTexture(Velocity);
+
+	// For unlit splats, only used to test against scene depth and not written to depth buffer
+#endif
+
+	Output.DeviceZ = Input.DeviceZ;
+
+    return Output;
+}

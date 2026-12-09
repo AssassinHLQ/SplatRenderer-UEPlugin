@@ -1,0 +1,648 @@
+
+#include "/Engine/Private/VertexFactoryCommon.ush"
+#include "/Engine/Private/Quaternion.ush"
+#include "/Engine/Generated/GeneratedUniformBuffers.ush"
+
+#if SHADOW_DEPTH_SHADER
+#include "/Engine/Private/Nanite/NaniteDataDecode.ush"
+#include "/Engine/Private/SceneData.ush"
+#include "/Engine/Private/VirtualShadowMaps/VirtualShadowMapPageAccessCommon.ush"
+#endif // SHADOW_DEPTH_SHADER
+
+
+//general input
+struct FVertexFactoryInput
+{
+    uint VertexId : SV_VertexID;
+
+#if USE_INSTANCING
+	#undef GetInstanceIdFromVF
+	#define GetInstanceIdFromVF(VFInput)				(VFInput.InstanceId)
+	uint InstanceId	: SV_InstanceID;
+#else
+	VF_INSTANCED_STEREO_DECLARE_INPUT_BLOCK()
+#endif
+	VF_MOBILE_MULTI_VIEW_DECLARE_INPUT_BLOCK()
+
+	VF_GPUSCENE_DECLARE_INPUT_BLOCK(0)
+};
+
+/** Cached intermediates that would otherwise have to be computed multiple times. Avoids relying on the compiler to optimize out redundant operations. */
+struct FVertexFactoryIntermediates
+{
+    float4 LocalPos;
+    float4 WorldPosition;
+  
+    float3 Conic;
+    float Opacity;
+    float3 Normal;
+
+	/** Cached primitive and instance data */
+    FSceneDataIntermediates SceneData;
+};
+
+//doesnt chage form vertex factory input, can reuse
+#define FPositionOnlyVertexFactoryInput FVertexFactoryInput
+#define FPositionAndNormalOnlyVertexFactoryInput FVertexFactoryInput
+
+//as we are reusing them, must create implementation for default VF InstanceIDLoadIndex as it is
+
+#define VF_IMPLEMENTED_GET_SCENE_DATA_INTERMEDIATES
+
+FSceneDataIntermediates GetSceneDataIntermediates(FVertexFactoryIntermediates Intermediates)
+{
+    return Intermediates.SceneData;
+}
+
+#define VF_IMPLEMENTED_GET_VIEW_INDEX
+
+uint VertexFactoryGetViewIndex(FVertexFactoryIntermediates Intermediates)
+{
+    return GetSceneDataIntermediates(Intermediates).ViewIndex;
+}
+
+uint VertexFactoryGetInstanceIdLoadIndex(FVertexFactoryIntermediates Intermediates)
+{
+    return GetSceneDataIntermediates(Intermediates).InstanceIdLoadIndex;
+}
+
+FDFMatrix VertexFactoryGetLocalToWorld(FVertexFactoryIntermediates Intermediates)
+{
+    return GetSceneDataIntermediates(Intermediates).InstanceData.LocalToWorld;
+}
+
+FDFInverseMatrix VertexFactoryGetWorldToLocal(FVertexFactoryIntermediates Intermediates)
+{
+    return GetSceneDataIntermediates(Intermediates).InstanceData.WorldToLocal;
+}
+
+#if POSITION_ONLY
+
+uint VertexFactoryGetViewIndex(FPositionOnlyVertexFactoryInput Input)
+{
+	FSceneDataIntermediates SceneData = VF_GPUSCENE_GET_INTERMEDIATES(Input);
+	return SceneData.ViewIndex;
+}
+
+uint VertexFactoryGetInstanceIdLoadIndex(FPositionOnlyVertexFactoryInput Input)
+{
+	FSceneDataIntermediates SceneData = VF_GPUSCENE_GET_INTERMEDIATES(Input);
+	return SceneData.InstanceIdLoadIndex;
+}
+
+#endif // POSITION_ONLY
+
+FPrimitiveSceneData GetPrimitiveData(FVertexFactoryIntermediates Intermediates)
+{
+    return Intermediates.SceneData.Primitive;
+}
+
+float3x3 VecToScaleMatrix(in float3 Scale)
+{
+    return float3x3(
+		Scale.x, 0.0f, 0.0f,
+		0.0f, Scale.y, 0.0f,
+		0.0f, 0.0f, Scale.z
+	);
+}
+
+float3 GetCameraUp(float3x3 ViewToTranslatedWorld)
+{
+	float3 CameraUp = float3(0.0f, 1.0f, 0.0f);
+    CameraUp = mul(CameraUp, ViewToTranslatedWorld);
+	CameraUp = normalize(CameraUp);
+    return CameraUp;
+}
+
+float3 GetCameraRight(float3x3 ViewToTranslatedWorld)
+{
+	float3 CameraRight = float3(1.0f, 0.0f, 0.0f);
+    CameraRight = mul(CameraRight, ViewToTranslatedWorld);
+	CameraRight = normalize(CameraRight);
+    
+    return CameraRight;
+}
+
+float3 GetCameraForward(float3x3 ViewToTranslatedWorld)
+{
+    float3 CameraForward = float3(0.0f, 0.0f, 1.0f);
+    CameraForward = mul(CameraForward, ViewToTranslatedWorld);
+    CameraForward = normalize(CameraForward);
+    
+    return CameraForward;
+}
+
+/**
+ * Projects splat into screen space based off of view provided
+ */
+void  
+ComputeSplatParameters(
+	// View properties
+	in float4x4 TranslatedWorldToView,
+    in float4x4 ViewToClip,
+    in float4 ViewSizeAndInvSize,
+    in float2 TanHalfFOV,
+	in float4x4 ViewToTranslatedWorld, //camera matrix
+	in FDFVector3 PreViewTranslation,
+	in float4x4 TranslatedWorldToClip,
+
+	// Primitive properties
+	in FPrimitiveSceneData Primitive, 
+	in uint SplatIndex,
+	in float2 LocalPosition,
+
+    out float4 OutWorldPosition,
+	out float3 OutConic,
+    out float3 OutWorldNormal
+)
+{
+    float3x3 ScaleMatrix = VecToScaleMatrix(GSResources.Scales[SplatIndex]);
+    float3x3 RotationMatrix = mul(transpose(DFToFloat3x3(Primitive.LocalToWorld)), QuatToMatrix(GSResources.Orientations[SplatIndex]));
+    float3 MeanPosition = GSResources.Positions[SplatIndex];
+
+	// Calculate covariance matrix
+    float3x3 T = mul(RotationMatrix, ScaleMatrix);
+    float3x3 Covariance3D = mul(T, transpose(T));
+
+    if (IsOrthoProjection(ViewToClip))
+    {
+        //100 uuscale
+        //128 size of smallest VSM page
+        float3x3 OrthoProjectionMatrix = float3x3(
+        float3(100.f / 128.f, 0,0),
+        float3(0, 100.f / 128.f,0),
+        float3(0,0, 100.f)
+		);
+
+
+        float3x3 JW = mul(OrthoProjectionMatrix, transpose((float3x3) TranslatedWorldToView));
+        float3x3 covView = mul(JW, mul(transpose(Covariance3D), transpose(JW)));
+
+        float X = covView[0][0]         ;
+        float Y = covView[1][1]         ;
+        float Covariance = covView[0][1];
+
+		// Determine conic for the splat
+        float Determinant = X * Y - Covariance * Covariance;
+        float3 Conic = float3(X, Covariance, Y) / Determinant; 
+
+        float Mid = (X + Y);
+        float Delta = length(float2((X - Y), (2 * Covariance)));
+			
+        float Lambda1 = 0.5f * (Mid + Delta);
+        float Lambda2 = 0.5f * (Mid - Delta);
+
+        float4 worldOffset = float4(0, 0, 0, 1);
+
+        OutWorldPosition = float4(0, 0, 0, 0);
+
+        if (Lambda2 > 0.0f)
+        {
+            float2 DiagonalVector = normalize(float2((Covariance - Y + Lambda1), (-X + Covariance + Lambda1)));
+            float2 MajorAxis = 3 * sqrt(Lambda1) * DiagonalVector;
+            float2 MinorAxis = 3 * sqrt(Lambda2) * float2(DiagonalVector.y, -DiagonalVector.x);
+
+			//LocalPosition is Corners of a quad (-1,1)
+            worldOffset.xyz = LocalPosition.x * float3(MajorAxis,0) + LocalPosition.y * float3(MinorAxis, 0);
+        };
+
+        worldOffset *= 100.f;
+
+        float3x3 CamM = (float3x3) ViewToTranslatedWorld;
+        worldOffset.xyz = mul(worldOffset.xyz,CamM);
+
+        float4 TranslatedMeanPosition = TransformLocalToTranslatedWorld(MeanPosition, Primitive.LocalToWorld);
+
+        OutWorldPosition = float4(TranslatedMeanPosition.xyz + worldOffset.xyz, 1);
+
+        OutConic = Conic;
+        OutWorldNormal = RotateLocalToWorld(GSResources.Normals[SplatIndex], Primitive.LocalToWorld, Primitive.InvNonUniformScale);
+    }
+	else
+    {
+          float3x3 covView;
+          float SplatZScale = 1.f;
+
+		  float3 TranslatedWorldPositionNaniteView = TransformLocalToTranslatedWorld(MeanPosition, Primitive.LocalToWorld).xyz;
+          TranslatedWorldPositionNaniteView += DFFastSubtractDemote(PreViewTranslation, ResolvedView.PreViewTranslation);
+
+       
+		  float4 ViewPosition = mul(float4(TranslatedWorldPositionNaniteView, 1), TranslatedWorldToView);
+
+       	  ViewPosition.xyz *= 0.01f;
+
+		  SplatZScale = ViewPosition.z / (ViewPosition.w);
+
+
+       	  // Calculate Jacobian matrix based off of projection matrix
+       	  // // Perspective jacobian calculation based off of https://jtstephens18.github.io/posts/Building-a-Gaussian-Splatting-Renderer-In-OpenGL/
+          float FocalZ = ViewSizeAndInvSize.y / (2.f * TanHalfFOV.y);
+          float LimX = 1.3f * TanHalfFOV.x;
+          float LimY = 1.3f * TanHalfFOV.y;
+
+          float TxTz = ViewPosition.x / ViewPosition.z;
+          float TyTz = ViewPosition.y / ViewPosition.z;
+
+		  //// Clamped versions of TxTz and TyTz 
+		  float Tx = min(LimX, max(-LimX, TxTz)) * ViewPosition.z;
+		  float TY = min(LimY, max(-LimY, TyTz)) * ViewPosition.z;
+
+          float3x3 J = float3x3(
+	      FocalZ / ViewPosition.z, 0.0f, -(FocalZ * Tx) / (ViewPosition.z * ViewPosition.z),
+	      0.0f, FocalZ / ViewPosition.z, -(FocalZ * TY) / (ViewPosition.z * ViewPosition.z),
+	      0.0f, 0.0f, 0.0f
+	      );
+
+          float3x3 JW = mul(J, transpose((float3x3) TranslatedWorldToView));
+          covView = mul(JW, mul(transpose(Covariance3D), transpose(JW)));
+          
+			
+		  {
+              float X = covView[0][0];
+          	  float Y = covView[1][1];
+              float Covariance = covView[0][1];
+
+			  // Determine conic for the splat
+              float Determinant = X * Y - Covariance * Covariance;
+              float3 Conic = float3(X, Covariance, Y) / Determinant;
+
+              float Mid = (X + Y);
+              float Delta = length(float2((X - Y), (2 * Covariance)));
+	
+              float Lambda1 = 0.5f * (Mid + Delta);
+              float Lambda2 = 0.5f * (Mid - Delta);
+
+              float4 worldOffset = float4(0, 0, 0, 1);
+
+              OutWorldPosition = float4(0, 0, 0, 0);
+
+              OutConic = float3(0, 0, 0);
+              OutWorldNormal = float3(0, 0, 0);
+
+              if (Lambda2 > 0.0f)
+              {
+                 float2 DiagonalVector = normalize(float2((Covariance - Y + Lambda1), (-X + Covariance + Lambda1))) * SplatZScale * max(TanHalfFOV.x, TanHalfFOV.y);
+                 float2 MajorAxis = 3 * sqrt(Lambda1) * DiagonalVector;
+                 float2 MinorAxis = 3 * sqrt(Lambda2) * float2(DiagonalVector.y, -DiagonalVector.x);
+
+              	 //LocalPosition is Corners of a quad (-1,1)
+              	 worldOffset.xyz = LocalPosition.x * float3(MajorAxis, 0) + LocalPosition.y * float3(MinorAxis, 0);
+              };
+
+          	float3x3 CamM = (float3x3) ViewToTranslatedWorld;
+			//View Space is Local Space
+          	worldOffset.xyz = mul(worldOffset.xyz, CamM);
+            worldOffset /= worldOffset.w;
+
+            OutWorldPosition = float4(TranslatedWorldPositionNaniteView + worldOffset.xyz - DFFastSubtractDemote(PreViewTranslation, ResolvedView.PreViewTranslation), 1);
+            OutConic = Conic;
+            OutWorldNormal = RotateLocalToWorld(GSResources.Normals[SplatIndex], Primitive.LocalToWorld, Primitive.InvNonUniformScale);
+		}
+    }
+}
+
+/** Attributes to interpolate from the vertex shader to the pixel shader. */
+struct FVertexFactoryInterpolantsVSToPS
+{
+    nointerpolation float3 Conic : CONIC;
+    float  Opacity : OPACITY;
+
+#if NUM_TEX_COORD_INTERPOLATORS
+	float4 TexCoords[(NUM_TEX_COORD_INTERPOLATORS + 1) / 2] : TEXCOORD0;
+#endif
+};
+
+#if VIRTUAL_SM_ENABLED
+void TransformToVirtualSmPage(inout float4 PointClip, inout float4 ClipPlanesInOut, FPageInfo PageInfo, float3 PointTranslatedWorld);
+#endif
+
+/** Compute the intermediates for a given vertex. */
+FVertexFactoryIntermediates GetVertexFactoryIntermediates(FVertexFactoryInput Input)
+{
+    FVertexFactoryIntermediates Intermediates;
+    Intermediates.SceneData = VF_GPUSCENE_GET_INTERMEDIATES(Input);
+
+	static float2 Quad[6] =
+	{
+		float2(-1, -1),
+		float2(-1, 1),
+		float2(1, -1),
+		float2(1, -1),
+		float2(-1, 1),
+    	float2(1, 1)
+	};
+
+	uint Index = Input.VertexId / 6;
+	if (Index > GSPrimitiveResources.SplatIndexCountBuffer[0])
+	{
+		FVertexFactoryIntermediates DummyIntermediates = (FVertexFactoryIntermediates)0;
+		return DummyIntermediates;
+	}
+	uint SplatIndex = GSPrimitiveResources.SplatIndexBuffer[Input.VertexId / 6];
+
+    Intermediates.LocalPos = float4(Quad[Input.VertexId % 6], 0, 1);
+
+    //cull very non opaque splats
+    if (GSResources.SHAndOpacities[SplatIndex].w < 0.9)
+    {
+        Intermediates.WorldPosition = float4(0, 0, 0, 0);
+        Intermediates.Conic = float3(0, 0, 0);
+        Intermediates.Opacity = 0;
+
+        return Intermediates;
+    }
+
+    Intermediates.Opacity = GSResources.SHAndOpacities[SplatIndex].w;
+
+#if SHADOW_DEPTH_SHADER
+	uint PackedPageInfo = InstanceCulling_PageInfoBuffer[Intermediates.SceneData.InstanceIdLoadIndex];
+	FPageInfo PageInfo = UnpackPageInfo(PackedPageInfo);
+	FNaniteView NaniteView = UnpackNaniteView(ShadowDepthPass_PackedNaniteViews[PageInfo.ViewId]);
+#endif
+
+    ComputeSplatParameters(
+		// View parameters
+#if SHADOW_DEPTH_SHADER
+		NaniteView.TranslatedWorldToView,
+		NaniteView.ViewToClip,
+		float4(128, 128, 1.f/128.f, 1.f/128.f), // VSM page is 128 pixels squared, its size is fixed in WS
+		float2(1.0f / NaniteView.ViewToClip[0][0], 1.0f / NaniteView.ViewToClip[1][1]),
+		NaniteView.ViewToTranslatedWorld,
+		NaniteView.PreViewTranslation,
+		NaniteView.TranslatedWorldToClip,
+#else
+        ResolvedView.TranslatedWorldToView,
+        ResolvedView.ViewToClip,
+        ResolvedView.ViewSizeAndInvSize,
+        ResolvedView.TanAndInvTanHalfFOV.xy,
+		ResolvedView.ViewToTranslatedWorld,
+		ResolvedView.PreViewTranslation,
+		ResolvedView.TranslatedWorldToClip,
+#endif
+        // Primitive parameters
+		Intermediates.SceneData.Primitive,
+        SplatIndex,
+        Intermediates.LocalPos.xy * 0.5,
+        // Outputs
+        Intermediates.WorldPosition,
+        Intermediates.Conic,
+        Intermediates.Normal
+	);
+
+    return Intermediates;
+}
+
+// RHI_RAYTRACING
+#if COMPUTESHADER || RAYHITGROUPSHADER
+FVertexFactoryInput LoadVertexFactoryInputForHGS(uint TriangleIndex, int VertexIndex)
+{
+	// For 4 verts cutout geometry and normal particle geometry, use the typical 6 indices
+	FVertexFactoryInput Input;
+	
+	uint IndexBuffer[6] = { 0, 2, 3, 0, 1, 2 };
+	uint VertexId = IndexBuffer[(TriangleIndex * 3 + VertexIndex) % 6];
+	
+	Input.VertexId = VertexId;
+	Input.InstanceId = TriangleIndex / 2;
+	
+	return Input;
+}
+
+FVertexFactoryInput LoadVertexFactoryInputForDynamicUpdate(uint TriangleIndex, int VertexIndex, uint PrimitiveId, uint DrawInstanceId)
+{
+	return LoadVertexFactoryInputForHGS(TriangleIndex, VertexIndex);
+}
+uint GetNumRayTracingDynamicMeshVerticesIndirect()
+{
+	const uint NumVertices = 6;
+	const uint NumInstances = 1; //GSResources.SplatCount;
+	return NumVertices * NumInstances;
+}
+#endif
+
+float3 VertexFactoryGetPreviousInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates);
+float3 VertexFactoryGetInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates);
+
+/** Converts from vertex factory specific input to a FMaterialVertexParameters, which is used by vertex shader material inputs. */
+FMaterialVertexParameters GetMaterialVertexParameters(
+	FVertexFactoryInput Input,
+	FVertexFactoryIntermediates Intermediates,
+	float3 WorldPosition,
+	half3x3 TangentToLocal,
+	bool bIsPreviousFrame = false)
+{
+    FMaterialVertexParameters Result = MakeInitializedMaterialVertexParameters();
+
+    Result.SceneData = Intermediates.SceneData;
+	
+    Result.WorldPosition = WorldPosition;
+    if (bIsPreviousFrame)
+    {
+        Result.PositionInstanceSpace = VertexFactoryGetPreviousInstanceSpacePosition(Input, Intermediates);
+    }
+    else
+    {
+        Result.PositionInstanceSpace = VertexFactoryGetInstanceSpacePosition(Input, Intermediates);
+    }
+    Result.PositionPrimitiveSpace = Result.PositionInstanceSpace; // No support for instancing, so instance == primitive
+
+    Result.TangentToWorld = TangentToLocal; //Local is world, particles are generated in WS
+
+    Result.PreSkinnedPosition = WorldPosition; 
+    Result.PreSkinnedNormal = float3(0, 0, 1);
+
+
+#if NUM_MATERIAL_TEXCOORDS_VERTEX
+	UNROLL
+	for (int CoordinateIndex = 0; CoordinateIndex < NUM_MATERIAL_TEXCOORDS_VERTEX; CoordinateIndex++)
+	{
+		Result.TexCoords[CoordinateIndex] = Intermediates.LocalPos.xy * 0.5f + 0.5f;
+	}
+#endif  //NUM_MATERIAL_TEXCOORDS_VERTEX
+
+    Result.LWCData = MakeMaterialLWCData(Result);
+
+    return Result;
+}
+
+/** Get ID in GPU Scene. We don't implement support because we create/consume our own instancing buffer. */
+uint GetPrimitiveId(FVertexFactoryInterpolantsVSToPS Interpolants)
+{
+    return 0;
+}
+
+/** Get ID in the GPU Scene. */
+uint VertexFactoryGetPrimitiveId(FVertexFactoryInterpolantsVSToPS Interpolants)
+{
+    return GetPrimitiveId(Interpolants);
+}
+
+/** Computes the world space position of this vertex. */
+float4 VertexFactoryGetWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates)
+{
+    //FDFMatrix LocalToWorld = GetPrimitiveData(Intermediates).LocalToWorld;
+    //return TransformLocalToTranslatedWorld(Intermediates.LocalPos.xyz, LocalToWorld);
+
+    return Intermediates.WorldPosition;
+}
+
+// local position relative to instance
+float3 VertexFactoryGetInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates)
+{
+    return Intermediates.LocalPos.xyz; // No support for instancing, so instance == primitive
+}
+
+/** Computes the world space position of this vertex. */
+float4 VertexFactoryGetRasterizedWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates, float4 InWorldPosition)
+{
+    return InWorldPosition;
+}
+
+/** Computes the world space position used by vertex lighting for this vertex. */
+float3 VertexFactoryGetPositionForVertexLighting(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates, float3 TranslatedWorldPosition)
+{
+    return TranslatedWorldPosition;
+}
+
+/** Computes the world space position of this vertex last frame. */
+float4 VertexFactoryGetPreviousWorldPosition(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates)
+{
+    return DFTransformLocalToTranslatedWorld(Intermediates.LocalPos.xyz, GetPrimitiveData(Intermediates).PreviousLocalToWorld, ResolvedView.PrevPreViewTranslation);
+}
+
+/** Computes the instance space position of this vertex last frame. */
+float3 VertexFactoryGetPreviousInstanceSpacePosition(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates)
+{
+    return Intermediates.LocalPos.xyz; // No support for instancing, so instance == primitive
+}
+
+/** Computes the world space normal of this vertex. */
+float3 VertexFactoryGetWorldNormal(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates)
+{
+	//temp;
+    return Intermediates.Normal;
+}
+
+/** X for depth-only, PositionOnly Shaders  */
+float4 VertexFactoryGetWorldPosition(FPositionOnlyVertexFactoryInput Input)
+{
+	return GetVertexFactoryIntermediates(Input).WorldPosition;
+}
+
+float3 VertexFactoryGetWorldNormal(FPositionAndNormalOnlyVertexFactoryInput Input)
+{
+	FSceneDataIntermediates SceneData = VF_GPUSCENE_GET_INTERMEDIATES(Input);
+    FDFMatrix LocalToWorld = SceneData.Primitive.LocalToWorld;
+    float3 InvScale = SceneData.Primitive.InvNonUniformScale;
+
+	uint Index = Input.VertexId / 6;
+	if (Index > GSPrimitiveResources.SplatIndexCountBuffer[0])
+	{
+		return float3(0, 0, 0);
+	}
+	uint SplatIndex = GSPrimitiveResources.SplatIndexBuffer[Index];
+	float3 Normal = GSResources.Normals[SplatIndex];
+
+#if USE_INSTANCING
+	const float3 InstanceTransformedNormal = mul(float4(Normal, 0), GetInstanceTransform(Input)).xyz;
+	return RotateLocalToWorld(InstanceTransformedNormal, LocalToWorld, InvScale);
+#else
+    return RotateLocalToWorld(Normal, LocalToWorld, InvScale);
+#endif
+}
+
+/** Get the 3x3 tangent basis vectors for this vertex factory. This vertex factory will calculate the binormal on-the-fly. */
+half3x3 VertexFactoryGetTangentToLocal(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates)
+{
+    return half3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+}
+
+/** Get the translated bounding sphere for this primitive. */
+float4 VertexFactoryGetTranslatedPrimitiveVolumeBounds(FVertexFactoryInterpolantsVSToPS Interpolants)
+{
+    FPrimitiveSceneData PrimitiveData = GetPrimitiveData(GetPrimitiveId(Interpolants));
+    return float4(DFFastToTranslatedWorld(PrimitiveData.ObjectWorldPosition, ResolvedView.PreViewTranslation), PrimitiveData.ObjectRadius);
+}
+
+#if NUM_TEX_COORD_INTERPOLATORS
+
+void SetUV(inout FVertexFactoryInterpolantsVSToPS Interpolants, uint UVIndex, float2 InValue)
+{
+	FLATTEN
+	if (UVIndex % 2)
+	{
+		Interpolants.TexCoords[UVIndex / 2].zw = InValue;
+	}
+	else
+	{
+		Interpolants.TexCoords[UVIndex / 2].xy = InValue;
+	}
+}
+
+float2 GetUV(FVertexFactoryInterpolantsVSToPS Interpolants, uint UVIndex)
+{
+	float4 UVVector = Interpolants.TexCoords[UVIndex / 2];
+	return UVIndex % 2 ? UVVector.zw : UVVector.xy;
+}
+
+#endif
+
+/** Constructs values that need to be interpolated from the vertex shader to the pixel shader. */
+FVertexFactoryInterpolantsVSToPS VertexFactoryGetInterpolantsVSToPS(FVertexFactoryInput Input, FVertexFactoryIntermediates Intermediates, FMaterialVertexParameters VertexParameters)
+{
+    FVertexFactoryInterpolantsVSToPS Interpolants;
+
+	// Initialize the whole struct to 0
+	// Really only the last two components of the packed UVs have the opportunity to be uninitialized
+    Interpolants = (FVertexFactoryInterpolantsVSToPS) 0;
+
+	Interpolants.Conic = Intermediates.Conic;
+    Interpolants.Opacity = Intermediates.Opacity;
+
+#if NUM_TEX_COORD_INTERPOLATORS
+	float2 CustomizedUVs[NUM_TEX_COORD_INTERPOLATORS];
+	GetMaterialCustomizedUVs(VertexParameters, CustomizedUVs);
+	GetCustomInterpolators(VertexParameters, CustomizedUVs);
+
+	UNROLL
+	for (int CoordinateIndex = 0; CoordinateIndex < NUM_TEX_COORD_INTERPOLATORS; CoordinateIndex++)
+	{
+		SetUV(Interpolants, CoordinateIndex, CustomizedUVs[CoordinateIndex]);
+	}
+#endif
+
+    return Interpolants;
+}
+
+float EvaluateGaussian2D_Normalized3Sigma(float2 UV, float3 cov)
+{
+    float quad = 9 * (cov.z * UV.x * UV.x - 2.0f * cov.y * UV.x * UV.y + cov.x * UV.y * UV.y);
+    return exp(-0.5f * quad);
+}
+
+/** Converts from vertex factory specific interpolants to a FMaterialPixelParameters, which is used by material inputs. */
+FMaterialPixelParameters GetMaterialPixelParameters(FVertexFactoryInterpolantsVSToPS Interpolants, in out float4 SvPosition)
+{
+	// GetMaterialPixelParameters is responsible for fully initializing the result
+    FMaterialPixelParameters Result = MakeInitializedMaterialPixelParameters();
+
+#if NUM_TEX_COORD_INTERPOLATORS
+	UNROLL
+	for (uint CoordinateIndex = 0; CoordinateIndex < NUM_TEX_COORD_INTERPOLATORS; CoordinateIndex++)
+	{
+		Result.TexCoords[CoordinateIndex] = GetUV(Interpolants, CoordinateIndex);
+	}
+
+	float2 UV = abs(Result.TexCoords[0] - 0.5);
+	float Power = 1.f-length(UV);
+    float Alpha = EvaluateGaussian2D_Normalized3Sigma((Result.TexCoords[0] - 0.5)*2.f, Interpolants.Conic) * Interpolants.Opacity;
+#endif	//NUM_MATERIAL_TEXCOORDS
+
+	//Result.VertexColor = float4(Alpha, 1, 1, 1);
+	Result.VertexColor = float4(Interpolants.Conic, Interpolants.Opacity);
+    Result.PrimitiveId = GetPrimitiveId(Interpolants);
+      
+    return Result;
+}
+
+#include "/Engine/Private/VertexFactoryDefaultInterface.ush"
