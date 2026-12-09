@@ -32,7 +32,8 @@ namespace
 	{
 		if (Args.Num() < 2)
 		{
-			UE_LOG(LogGSSynthetic, Error, TEXT("usage: Splat.GenerateSynthetic <splats> <output.ply> [radius] [shells]"));
+			UE_LOG(LogGSSynthetic, Error, TEXT("用法: Splat.GenerateSynthetic <生成多少个点> <输出.ply> [半径=1000] [层数=4]\n"
+			     "    造一个假的测试场景用，不是日常用的。"));
 			return;
 		}
 

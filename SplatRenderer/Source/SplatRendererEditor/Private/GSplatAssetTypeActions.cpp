@@ -8,7 +8,7 @@ UClass* FGSplatAssetTypeActions::GetSupportedClass() const
 
 FText FGSplatAssetTypeActions::GetName() const
 {
-   return INVTEXT("Gaussian Splat Data");
+   return INVTEXT("泼溅模型");
 }
 
 FColor FGSplatAssetTypeActions::GetTypeColor() const

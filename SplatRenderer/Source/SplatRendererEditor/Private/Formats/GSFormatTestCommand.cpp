@@ -40,7 +40,7 @@ namespace
 	{
 		if (Args.Num() < 1)
 		{
-			UE_LOG(LogGSFormatTest, Error, TEXT("usage: Splat.ImportSplat <file> [estimate-normals]"));
+			UE_LOG(LogGSFormatTest, Error, TEXT("用法: Splat.ImportSplat <模型文件> [estimate-normals=自己猜法线]"));
 			return;
 		}
 

@@ -19,6 +19,7 @@
 | **LCC / LCC2 导入（新增）** | Lixel CyberColor 分层包，可按层导入，见 [Docs/Formats.md](Docs/Formats.md) |
 | **SSPROJ 导入（新增）** | SuperSplat 工程包（zip + PLY 资源） |
 | **亿级流式 + LOD（新增）** | `.gsp` 八叉树流式包，每块独立 LOD 链，按预算常驻，见 [Docs/Streaming.md](Docs/Streaming.md) |
+| **碰撞生成（新增）** | 体素化 → 外部封口 / 地面填充 / 胶囊掏空 → 表面网格，参数与 splat-transform 对齐，见 [Docs/Collision.md](Docs/Collision.md) |
 | **重打光** | 泼溅写入 UE 的 GBuffer，由引擎光照管线照亮，支持 Substrate |
 | **原生阴影投射** | 无需代理网格，泼溅可直接把阴影投到网格与其它泼溅上 |
 | 混合场景 | 泼溅参与屏幕空间反射；接受 Lumen 间接光与网格阴影 |
@@ -88,10 +89,11 @@ powershell -ExecutionPolicy Bypass -File Scripts\BuildPlugin_5.9.ps1 -EngineRoot
 
 ## 5. 快速开始
 
-1. 启用插件：Edit → Plugins → 搜索 **Splat Renderer** → 勾选 → 重启。
-2. 导入：Content Browser → Import，选择 `.ply` / `.sog` / `.spz` / `.ksplat` / `.lcc` / `.lcc2` / `.ssproj`。
-3. 摆放：把生成的 `Gaussian Splat Data` 资产直接拖进视口，或给 Actor 添加
-   `CSGaussianComponent`。
+1. 启用插件：编辑 → 插件 → 搜索 **泼溅渲染器** → 勾选 → 重启。
+2. 导入：内容浏览器 → 导入，选择 `.ply` / `.sog` / `.spz` / `.ksplat` / `.lcc` / `.lcc2` / `.ssproj`。
+   弹出的窗口里，不懂的选项全部保持默认，直接点「导入」。
+3. 摆放：把导入出来的「泼溅模型」资产直接拖进视口，或给 Actor 添加
+   「泼溅模型」组件。
 4. 重打光：若资产带法线与 metallic/roughness，会自动被场景灯光照亮；
    否则仍可正常显示，只是不受光照影响。
 
@@ -156,6 +158,7 @@ metallic/roughness 默认值，从而让 SOG 资产也能被照亮。这是近�
 | 命令 | 用途 |
 | --- | --- |
 | `Splat.ImportSplat <file> [estimate-normals]` | 按内容浏览器同一条路径导入，打印统计 |
+| `Splat.GenerateCollision <file> [Voxel=5] [Opacity=0.1] [Fill=…] [Carve=h,r] [Seed=…]` | 生成碰撞网格并做一次射线验证 |
 | `Splat.BuildStreamPack <in> <out.gsp> [nodeSplats] [lods] [lccLod]` | 构建流式包 |
 | `Splat.TestStream <pack.gsp> [budget]` | 校验包、打印 LOD 分布与选点结果 |
 | `Splat.TestStreamComponent <pack.gsp> [budget]` | 生成真实流式组件并同步加载，验证常驻集合 |

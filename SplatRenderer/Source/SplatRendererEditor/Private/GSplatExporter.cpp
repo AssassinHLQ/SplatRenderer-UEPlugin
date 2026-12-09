@@ -225,7 +225,7 @@ bool GSplatExporter::ExportPly(const UCSGaussianSplatAsset& InAsset, const FGSpl
 	{
 		if (InProgress && (i % ProgressChunk) == 0)
 		{
-			InProgress->EnterProgressFrame(1, FText::Format(LOCTEXT("ExportingSplat", "Exporting {0}..."), { FText::FromString(InAsset.GetName()) }));
+			InProgress->EnterProgressFrame(1, FText::Format(LOCTEXT("ExportingSplat", "正在导出 {0}……"), { FText::FromString(InAsset.GetName()) }));
 		}
 
 		// Position
@@ -381,8 +381,8 @@ void FGaussianSplatDataExtension::RegisterMenus()
 	FToolMenuSection& Section = Menu->FindOrAddSection("GetAssetActions");
 	Section.AddDynamicEntry("GetAssetActions_GSplatAsset", FNewToolMenuSectionDelegate::CreateLambda([](FToolMenuSection& InSection)
 		{
-			const TAttribute<FText> Label = LOCTEXT("GSplatAsset_ExportPLY", "Export PLY");
-			const TAttribute<FText> ToolTip = LOCTEXT("GSplatAsset_ExportPLYToolTip", "Export Gaussian Splat Asset as PLY file.");
+			const TAttribute<FText> Label = LOCTEXT("GSplatAsset_ExportPLY", "导出成 PLY 文件");
+			const TAttribute<FText> ToolTip = LOCTEXT("GSplatAsset_ExportPLYToolTip", "把这个模型存成 .ply 文件，别的软件也能打开。");
 			const FSlateIcon Icon = FSlateIcon(FAppStyle::GetAppStyleSetName(), "Icons.Toolbar.Export");
 			const FToolMenuExecuteAction UIAction = FToolMenuExecuteAction::CreateStatic(&FGaussianSplatDataExtension::ExportPLY);
 
@@ -406,8 +406,8 @@ void FGaussianSplatDataExtension::ExportPLY(const FToolMenuContext& MenuContext)
 			{
 				FMessageDialog::Open(
 					EAppMsgType::Ok,
-					LOCTEXT("ExportEmptyAssetText", "This splat asset contains no splats and cannot be exported."),
-					LOCTEXT("ExportEmptyAssetTitle", "Cannot Export"));
+					LOCTEXT("ExportEmptyAssetText", "这个模型里一个点都没有，没有东西可以导出。"),
+					LOCTEXT("ExportEmptyAssetTitle", "导不了"));
 				return;
 			}
 
@@ -423,7 +423,7 @@ void FGaussianSplatDataExtension::ExportPLY(const FToolMenuContext& MenuContext)
 			constexpr float ExportWindowHeight = 700.0f;
 
 			TSharedRef<SWindow> Window = SNew(SWindow)
-				.Title(LOCTEXT("GSplatExportOptionsTitle", "Gaussian Splat Export Options"))
+				.Title(LOCTEXT("GSplatExportOptionsTitle", "导出泼溅模型：设置"))
 				.SizingRule(ESizingRule::Autosized)
 				.AutoCenter(EAutoCenter::PrimaryWorkArea)
 				.ClientSize(FVector2D(ExportWindowWidth, ExportWindowHeight));
@@ -484,13 +484,13 @@ void FGaussianSplatDataExtension::ExportPLY(const FToolMenuContext& MenuContext)
 			// Export with a progress bar (matching the chunking used in GSplatExporter)
 			constexpr uint32 ExportProgressChunk = 100000;
 			const uint32 NumChunks = (Asset->Splats.SplatCount + ExportProgressChunk - 1) / ExportProgressChunk;
-			FScopedSlowTask SlowTask(static_cast<float>(NumChunks), LOCTEXT("ExportingSplatToPly", "Exporting Gaussian Splat to PLY..."));
+			FScopedSlowTask SlowTask(static_cast<float>(NumChunks), LOCTEXT("ExportingSplatToPly", "正在导出成 PLY 文件……"));
 			SlowTask.MakeDialog();
 
 			if (GSplatExporter::ExportPly(*Asset, Options, Filename, &SlowTask))
 			{
 				FNotificationInfo NotificationInfo(FText::Format(
-					LOCTEXT("ExportedNotification", "Exported {0} to {1}"),
+					LOCTEXT("ExportedNotification", "已经导出 {0} 到 {1}"),
 					{ FText::FromName(Asset->GetFName()), FText::FromString(Filename) }));
 				NotificationInfo.ExpireDuration = 5.0f;
 				FSlateNotificationManager::Get().AddNotification(NotificationInfo);
@@ -499,8 +499,8 @@ void FGaussianSplatDataExtension::ExportPLY(const FToolMenuContext& MenuContext)
 			{
 				FMessageDialog::Open(
 					EAppMsgType::Ok,
-					LOCTEXT("ExportFailedText", "Failed to export splat to PLY. See output log for details."),
-					LOCTEXT("ExportFailedTitle", "PLY Export Failed"));
+					LOCTEXT("ExportFailedText", "导出失败了。\n\n具体原因在「输出日志」里（菜单：窗口 → 输出日志）。\n常见原因：硬盘空间不够，或者没有写入权限。"),
+					LOCTEXT("ExportFailedTitle", "导出失败"));
 			}
 		}
 	}

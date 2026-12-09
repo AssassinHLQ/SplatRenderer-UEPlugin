@@ -85,7 +85,7 @@ namespace
 		if (Args.Num() < 1)
 		{
 			UE_LOG(LogSplatRendererImportTest, Error,
-				TEXT("usage: Splat.ImportSog <path to .sog> [asset name]"));
+				TEXT("用法: Splat.ImportSog <.sog 文件路径> [资产名字]"));
 			return;
 		}
 

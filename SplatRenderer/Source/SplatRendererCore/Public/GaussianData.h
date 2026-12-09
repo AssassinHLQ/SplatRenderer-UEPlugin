@@ -6,14 +6,16 @@
 
 
 /**
- * Represents parsed data for a single splat, loaded from a regular PLY file.
+ * 一个泼溅模型里所有点的数据。
+ * 每个点就是一个「小纸片」：有位置、朝向、大小、颜色和透明度。
  */
 USTRUCT()
 struct SPLATRENDERERCORE_API FGaussianSplatData
 {
 	GENERATED_BODY()
 
-	UPROPERTY(Category="Splat Data", VisibleAnywhere)
+	/** 这个模型一共有多少个点。 */
+	UPROPERTY(Category="模型数据", VisibleAnywhere, meta = (DisplayName = "点的数量"))
 	uint32 SplatCount = 0;
 
 	// Required properties:
@@ -38,22 +40,28 @@ struct SPLATRENDERERCORE_API FGaussianSplatData
 
 	// Optional properties:
 
-	UPROPERTY(Category="Splat Data", VisibleAnywhere)
+	/** 文件里有没有「法线」（每个面朝哪边）。有法线才能打灯光。 */
+	UPROPERTY(Category="模型数据", VisibleAnywhere, meta = (DisplayName = "文件里有法线吗"))
 	bool bHasNormals = false;
 
-	UPROPERTY(Category="Splat Data", EditAnywhere, meta=(EditCondition="bHasNormals", ToolTip="If normals are available, overrides whether normals will be used for rendering or not."))
+	/** 有法线的时候，用不用它来打灯光。关掉 = 模型回到「自带颜色、不受灯光影响」。 */
+	UPROPERTY(Category="模型数据", EditAnywhere, meta=(EditCondition="bHasNormals", DisplayName="用法线打灯光", ToolTip="有法线的时候，用不用它来打灯光。关掉后模型回到「自带颜色、不受灯光影响」的样子。"))
 	bool bUseNormals = true;
 
-	UPROPERTY(Category="Splat Data", VisibleAnywhere)
+	/** 文件里有没有「高阶球谐」。它让颜色会随视角变化（类似反光）。 */
+	UPROPERTY(Category="模型数据", VisibleAnywhere, meta = (DisplayName = "文件里有高阶球谐吗"))
 	bool bHasHighOrderSH = false;
 
-	UPROPERTY(Category="Splat Data", EditAnywhere, meta = (EditCondition = "bHasNormals", ToolTip = "If higher-order SH are available, overrides whether higher-order SH will be used for rendering or not."))
+	/** 有高阶球谐的时候，用不用它。关掉能省显存。 */
+	UPROPERTY(Category="模型数据", EditAnywhere, meta = (EditCondition = "bHasNormals", DisplayName="用高阶球谐", ToolTip = "有高阶球谐的时候，用不用它。关掉能省显存，但颜色不会随视角变化。"))
 	bool bUseHighOrderSH = true;
 
-	UPROPERTY(Category="Splat Data", VisibleAnywhere)
+	/** 文件里有没有「金属度 / 粗糙度」。有它才能做出金属反光的效果。 */
+	UPROPERTY(Category="模型数据", VisibleAnywhere, meta = (DisplayName = "文件里有金属度/粗糙度吗"))
 	bool bHasMetallicRoughness = false;
 
-	UPROPERTY(Category="Splat Data", EditAnywhere, meta = (EditCondition = "bHasNormals", ToolTip = "If Metallic/Roughness is available, overrides whether Metallic/Roughness will be used for rendering or not."))
+	/** 有金属度 / 粗糙度的时候，用不用它。关掉 = 当成普通的哑光表面。 */
+	UPROPERTY(Category="模型数据", EditAnywhere, meta = (EditCondition = "bHasNormals", DisplayName="用金属度/粗糙度", ToolTip = "有金属度/粗糙度的时候，用不用它。关掉后当成普通的哑光表面。"))
 	bool bUseMetallicRoughness = true;
 
 	bool UseNormals() const { return bHasNormals && bUseNormals; }
@@ -75,7 +83,8 @@ struct SPLATRENDERERCORE_API FGaussianSplatData
 
 protected:
 	// Bounds of all splats in the model. Used for hit proxies, wireframes, culling
-	UPROPERTY(Category="Splat Data", VisibleAnywhere, meta = (IgnoreForMemberInitializationTest))
+	/** 模型有多大。用来判断「这个模型在不在镜头里」。 */
+	UPROPERTY(Category="模型数据", VisibleAnywhere, meta = (IgnoreForMemberInitializationTest, DisplayName = "模型的范围"))
 	FBoxSphereBounds Bounds;
 
 

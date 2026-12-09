@@ -8,7 +8,7 @@
 
 UGSplatActorFactory::UGSplatActorFactory()
 {
-	DisplayName = FText::FromString("GSplatActorFactory");
+	DisplayName = FText::FromString("泼溅模型 Actor");
 	NewActorClass = ACSGaussianActor::StaticClass();
     bUseSurfaceOrientation = true;
 }

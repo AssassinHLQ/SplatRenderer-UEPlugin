@@ -35,15 +35,16 @@ private:
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FGSplatAssetUpdate);
 
 /**
- *  GSplat asset
+ *  泼溅模型资产：一个 .ply / .sog 文件导入后的样子。
  */
-UCLASS()
+UCLASS(meta = (DisplayName = "泼溅模型资产"))
 class SPLATRENDERER_API UCSGaussianSplatAsset : public UObject
 {
 	GENERATED_BODY()
 
 public:
-	UPROPERTY(Category="Splat Data", EditAnywhere, meta=(ShowOnlyInnerProperties))
+	/** 模型里所有的点。一般不用动。 */
+	UPROPERTY(Category="模型数据", EditAnywhere, meta=(ShowOnlyInnerProperties, DisplayName = "点的数据"))
 	FGaussianSplatData Splats;
 
 public:
@@ -58,7 +59,8 @@ public:
 	//~ End UObject Interface
 
 
-	UFUNCTION(Category="Splat Data", BlueprintCallable, CallInEditor)
+	/** 重新算一遍模型有多大。挪动或者改过点之后点一下。 */
+	UFUNCTION(Category="模型数据", BlueprintCallable, CallInEditor, DisplayName = "重新计算模型大小")
 	void RecalculateBounds();
 
 	//--- GPU Resource Management ---//
@@ -95,7 +97,8 @@ private:
 public:
 #if WITH_EDITORONLY_DATA
 
-	UPROPERTY(VisibleAnywhere, Instanced, Category = ImportSettings)
+	/** 当时导入用的设置。重新导入时会照着它来。 */
+	UPROPERTY(VisibleAnywhere, Instanced, Category = "导入设置", meta = (DisplayName = "导入时的设置"))
 	TObjectPtr<class UCSGaussianSplatImportData> AssetImportData;
 #endif
 };

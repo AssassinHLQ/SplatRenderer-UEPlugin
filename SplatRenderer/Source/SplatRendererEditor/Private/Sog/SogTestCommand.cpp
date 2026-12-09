@@ -27,7 +27,7 @@ namespace
 	{
 		if (Args.Num() < 1)
 		{
-			UE_LOG(LogSplatRendererSogTest, Error, TEXT("usage: Splat.TestSog <path to .sog or SOG folder>"));
+			UE_LOG(LogSplatRendererSogTest, Error, TEXT("用法: Splat.TestSog <.sog 文件路径，或者解压出来的 SOG 文件夹>"));
 			return;
 		}
 

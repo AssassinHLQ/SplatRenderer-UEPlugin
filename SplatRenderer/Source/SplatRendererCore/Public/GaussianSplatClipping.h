@@ -7,20 +7,25 @@
 #include "GaussianSplatClipping.generated.h"
 
 
+/** 裁剪框怎么算「要裁掉」。 */
 UENUM()
 enum class EGaussianSplatClippingVolumeMode : uint8
 {
-	ClipAllInside = 0 UMETA(DisplayName = "Clip Entirely Inside"),
-	ClipAnyInside     UMETA(DisplayName = "Clip Any Inside"),
-	ClipAllOutside    UMETA(DisplayName = "Clip Entirely Outside"),
-	ClipAnyOutside    UMETA(DisplayName = "Clip Any Outside"),
+	/** 整个模型都在框里才裁掉。最常用：切掉整个房间。 */
+	ClipAllInside = 0 UMETA(DisplayName = "模型整个在框里才裁掉"),
+	/** 模型有一部分伸进框里就裁掉。适合切掉伸出来的墙皮。 */
+	ClipAnyInside     UMETA(DisplayName = "模型有一点在框里就裁掉"),
+	/** 整个模型都在框外才裁掉。 */
+	ClipAllOutside    UMETA(DisplayName = "模型整个在框外才裁掉"),
+	/** 模型有一部分在框外就裁掉。 */
+	ClipAnyOutside    UMETA(DisplayName = "模型有一点在框外就裁掉"),
 };
 
 UENUM()
 enum class EGaussianSplatClippingVolumeShape : uint8
 {
-	Box = 0,
-	Sphere
+	Box = 0 UMETA(DisplayName = "方框"),
+	Sphere UMETA(DisplayName = "球"),
 };
 
 

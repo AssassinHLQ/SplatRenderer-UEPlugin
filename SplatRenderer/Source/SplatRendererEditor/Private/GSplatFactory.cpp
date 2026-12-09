@@ -43,7 +43,7 @@ static bool ShowGSplatImportWindow(const FString& Filename, UCSGaussianSplatImpo
 	FVector2D WindowPosition = (DisplayTopLeft + (DisplaySize - ImportWindowSize) / 2.0f) / ScaleFactor;
 
 	TSharedRef<SWindow> Window = SNew(SWindow)
-		.Title(NSLOCTEXT("UnrealEd", "GSplatImportOptionsTitle", "Gaussian Splat Import Options"))
+		.Title(NSLOCTEXT("UnrealEd", "GSplatImportOptionsTitle", "导入泼溅模型：设置"))
 		.SizingRule(ESizingRule::Autosized)
 		.AutoCenter(EAutoCenter::None)
 		.ClientSize(ImportWindowSize)
@@ -108,7 +108,7 @@ bool UGSplatFactory::ShouldShowInNewMenu() const
 
 FText UGSplatFactory::GetDisplayName() const
 {
-	return LOCTEXT("GSplatFactoryDescription", "Gaussian Splat");
+	return LOCTEXT("GSplatFactoryDescription", "泼溅模型");
 }
 
 bool UGSplatFactory::CanCreateNew() const
@@ -237,8 +237,8 @@ UObject* UGSplatFactory::ImportInternal(UClass* InClass, UObject* InParent, FNam
 		UE_LOG(LogGSplatEditor, Error, TEXT("Failed to parse splat file: %s"), *Filename);
 
 		FMessageDialog::Open(EAppMsgType::Ok,
-			LOCTEXT("ImportFailedDialogText", "Failed to parse the splat file. See output log for details."),
-			LOCTEXT("ImportFailedDialogTitle", "Splat Parse Failed")
+			LOCTEXT("ImportFailedDialogText", "看不懂这个文件，解析失败了。\n\n具体原因在「输出日志」里（菜单：窗口 → 输出日志）。\n常见原因：文件损坏，或者格式不是 PLY / SOG / SPZ / KSPLAT / LCC。"),
+			LOCTEXT("ImportFailedDialogTitle", "文件读不懂")
 		);
 	}
 
@@ -277,8 +277,8 @@ UObject* UGSplatFactory::ImportInternal(UClass* InClass, UObject* InParent, FNam
 		Object->Splats.Empty();
 
 		FMessageDialog::Open(EAppMsgType::Ok,
-			LOCTEXT("ImportFailedDialogText", "Failed to import the splat file. See output log for details."),
-			LOCTEXT("ImportFailedDialogTitle", "Splat Import Failed")
+			LOCTEXT("ImportFailedDialogText", "文件读出来了，但导入这一步失败了。\n\n具体原因在「输出日志」里（菜单：窗口 → 输出日志）。\n常见原因：内存不够（模型太大）。"),
+			LOCTEXT("ImportFailedDialogTitle", "导入失败")
 		);
 
 		return nullptr;

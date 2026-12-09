@@ -73,7 +73,7 @@ namespace SplatStream
 			TUniquePtr<IFileHandle> Handle(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*Path));
 			if (!Handle)
 			{
-				OutError = FString::Printf(TEXT("Unable to open '%s'"), *Path);
+				OutError = FString::Printf(TEXT("打不开文件 %s。检查一下路径对不对、文件在不在。"), *Path);
 				return false;
 			}
 
@@ -84,7 +84,7 @@ namespace SplatStream
 			Head.SetNumUninitialized(static_cast<int32>(Probe));
 			if (!Handle->Read(Head.GetData(), Probe))
 			{
-				OutError = TEXT("Failed to read the PLY header");
+				OutError = TEXT("读不出文件头，这个文件可能不是 PLY，或者已经损坏。");
 				return false;
 			}
 
@@ -100,7 +100,7 @@ namespace SplatStream
 
 			if (HeaderEnd == INDEX_NONE)
 			{
-				OutError = TEXT("PLY header is missing 'end_header'");
+				OutError = TEXT("文件头里缺少结束标记，这不是标准的 PLY 文件。");
 				return false;
 			}
 
@@ -170,7 +170,7 @@ namespace SplatStream
 
 				if (Parts[1] == TEXT("list"))
 				{
-					OutError = TEXT("PLY vertex element contains a list property, which is not supported");
+					OutError = TEXT("这个 PLY 的点数据里含有「列表」类型的字段，流式打包不支持。请改用普通导入方式。");
 					return false;
 				}
 
@@ -178,7 +178,7 @@ namespace SplatStream
 				const int32 Size = PropertySizeFor(Parts[1], bIsFloat);
 				if (Size == 0)
 				{
-					OutError = FString::Printf(TEXT("Unsupported PLY property type '%s'"), *Parts[1]);
+					OutError = FString::Printf(TEXT("不认识的字段类型 %s。"), *Parts[1]);
 					return false;
 				}
 
@@ -193,14 +193,14 @@ namespace SplatStream
 
 			if (!bSawVertex || Out.VertexCount <= 0)
 			{
-				OutError = TEXT("PLY contains no vertex element");
+				OutError = TEXT("这个 PLY 文件里没有顶点数据。");
 				return false;
 			}
 
 			Out.Stride = Offset;
 			if (Out.Stride <= 0)
 			{
-				OutError = TEXT("PLY vertex element has no properties");
+				OutError = TEXT("这个 PLY 文件的顶点没有任何字段。");
 				return false;
 			}
 
@@ -298,7 +298,7 @@ namespace SplatStream
 
 			if (!Out.IsValid())
 			{
-				OutError = TEXT("PLY is missing required 3DGS attributes (position, scale_0..2, rot_0..3, opacity, colour)");
+				OutError = TEXT("这个 PLY 缺少高斯泼溅必须的字段（位置、scale_0..2、rot_0..3、不透明度、颜色）。它可能不是泼溅模型文件。");
 				return false;
 			}
 
@@ -435,7 +435,7 @@ namespace SplatStream
 			TUniquePtr<IFileHandle> Handle(FPlatformFileManager::Get().GetPlatformFile().OpenRead(*PlyPath));
 			if (!Handle || !Handle->Seek(Layout.DataOffset))
 			{
-				OutError = TEXT("Failed to seek to the PLY vertex data");
+				OutError = TEXT("读文件时跳不到点数据的位置，文件可能不完整。");
 				return false;
 			}
 
@@ -453,7 +453,7 @@ namespace SplatStream
 				const int64 Count = FMath::Min(Remaining, BatchRecords);
 				if (!Handle->Read(Buffer.GetData(), Count * Layout.Stride))
 				{
-					OutError = TEXT("Failed to read PLY vertex data");
+					OutError = TEXT("读取点数据失败，文件可能损坏，或者硬盘出问题了。");
 					return false;
 				}
 
@@ -536,7 +536,7 @@ namespace SplatStream
 				TUniquePtr<IFileHandle> CellFile(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*CellPath, /*bAppend*/ true));
 				if (!CellFile)
 				{
-					OutError = FString::Printf(TEXT("Unable to open cell file '%s'"), *CellPath);
+					OutError = FString::Printf(TEXT("打不开临时文件 %s。硬盘空间可能不够。"), *CellPath);
 					return false;
 				}
 
@@ -729,7 +729,7 @@ namespace SplatStream
 
 			if (Entries.Num() >= ReservedNodes)
 			{
-				OutError = TEXT("Node table reserve was too small; rebuild with a larger TargetNodeSplats");
+				OutError = TEXT("分块表预留的空间不够。把 TargetNodeSplats 调小一点重新打包。");
 				return false;
 			}
 
@@ -785,7 +785,7 @@ namespace SplatStream
 				const int64 Offset = Output->Tell();
 				if (!Output->Write(Bytes.GetData(), Bytes.Num()))
 				{
-					OutError = TEXT("Failed to write node payload");
+					OutError = TEXT("写入分块数据失败。硬盘空间可能不够。");
 					return false;
 				}
 
@@ -807,7 +807,7 @@ namespace SplatStream
 
 			if (CellFiles.Num() == 0)
 			{
-				OutError = TEXT("Bucketing produced no cells");
+				OutError = TEXT("一个分块都没分出来，模型里可能没有有效的点。");
 				return false;
 			}
 
@@ -821,7 +821,7 @@ namespace SplatStream
 				TArray<uint8> Bytes;
 				if (!FFileHelper::LoadFileToArray(Bytes, *CellPath))
 				{
-					OutError = FString::Printf(TEXT("Unable to read cell '%s'"), *CellPath);
+					OutError = FString::Printf(TEXT("读不了临时文件 %s。"), *CellPath);
 					return false;
 				}
 

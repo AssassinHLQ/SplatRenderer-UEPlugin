@@ -52,7 +52,9 @@ namespace
 		if (Args.Num() < 2)
 		{
 			UE_LOG(LogGSStreamCommand, Error,
-				TEXT("usage: Splat.BuildStreamPack <input splat file> <output.gsp> [TargetNodeSplats] [MaxLods] [LccLod]"));
+				TEXT("用法: Splat.BuildStreamPack <要打包的文件> <输出.gsp> [每块多少点=65536] [最多几档清晰度=5] [LCC档位=自动]\n"
+				     "    例: Splat.BuildStreamPack D:/city.ply D:/city.gsp\n"
+				     "    .ply 会边读边打包、不占内存，超大场景也能打；其他格式要先整个读进内存。"));
 			return;
 		}
 
@@ -177,7 +179,7 @@ namespace
 	{
 		if (Args.Num() < 1)
 		{
-			UE_LOG(LogGSStreamCommand, Error, TEXT("usage: Splat.TestStream <pack.gsp> [Budget]"));
+			UE_LOG(LogGSStreamCommand, Error, TEXT("用法: Splat.TestStream <模型包.gsp> [最多同时装多少个点=6000000]"));
 			return;
 		}
 
@@ -288,7 +290,7 @@ namespace
 	{
 		if (Args.Num() < 1)
 		{
-			UE_LOG(LogGSStreamCommand, Error, TEXT("usage: Splat.TestStreamComponent <pack.gsp> [Budget]"));
+			UE_LOG(LogGSStreamCommand, Error, TEXT("用法: Splat.TestStreamComponent <模型包.gsp> [最多同时装多少个点=6000000]"));
 			return;
 		}
 

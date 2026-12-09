@@ -83,11 +83,11 @@ void SGSplatExportWindow::Construct(const FArguments& InArgs)
 		[
 			SNew(SVerticalBox)
 			+ AddInfoSlot(
-				LOCTEXT("Export_AssetName", "Asset: "),
+				LOCTEXT("Export_AssetName", "要导出的模型："),
 				FText::FromName(Asset->GetFName())
 			)
 			+ AddInfoSlot(
-				LOCTEXT("Export_SplatCount", "Num Splats: "),
+				LOCTEXT("Export_SplatCount", "里面有多少个点："),
 				FText::AsNumber(Splats.SplatCount)
 			)
 			+ SVerticalBox::Slot()
@@ -106,14 +106,14 @@ void SGSplatExportWindow::Construct(const FArguments& InArgs)
 				+ SUniformGridPanel::Slot(1, 0)
 				[
 					SAssignNew(ExportButton, SPrimaryButton)
-					.Text(LOCTEXT("GSplatExportWindow_Export", "Export"))
+					.Text(LOCTEXT("GSplatExportWindow_Export", "导出"))
 					.OnClicked(this, &SGSplatExportWindow::OnExport)
 				]
 				+ SUniformGridPanel::Slot(2, 0)
 				[
 					SNew(SButton)
-					.Text(LOCTEXT("GSplatExportWindow_Cancel", "Cancel"))
-					.ToolTipText(LOCTEXT("GSplatExportWindow_Cancel_ToolTip", "Cancels exporting this splat asset"))
+					.Text(LOCTEXT("GSplatExportWindow_Cancel", "取消"))
+					.ToolTipText(LOCTEXT("GSplatExportWindow_Cancel_ToolTip", "不导出，直接关掉窗口。"))
 					.OnClicked(this, &SGSplatExportWindow::OnCancel)
 				]
 			]
@@ -123,13 +123,13 @@ void SGSplatExportWindow::Construct(const FArguments& InArgs)
 	OptionsBox->SetContent(
 		SNew(SVerticalBox)
 		+ AddOptionSlot(
-			LOCTEXT("CoordinateSpaceLabel", "Coordinate Space"),
+			LOCTEXT("CoordinateSpaceLabel", "用哪套坐标"),
 			[this, DefaultSpaceIndex, bHasImportData]
 			{
 				TSharedRef<SGSplatOptionGroup> Group = SAssignNew(CoordinateSpaceGroup, SGSplatOptionGroup)
 				.Options({
-					LOCTEXT("CoordinateSpaceOriginal", "Original"),
-					LOCTEXT("CoordinateSpaceUnreal", "Unreal")
+					LOCTEXT("CoordinateSpaceOriginal", "原始（和扫描时一样）"),
+					LOCTEXT("CoordinateSpaceUnreal", "虚幻（和场景里看到的一样）")
 				})
 				.SelectedIndex(DefaultSpaceIndex)
 				.IsEnabled(bHasImportData);
@@ -138,31 +138,31 @@ void SGSplatExportWindow::Construct(const FArguments& InArgs)
 			}
 		)
 		+ AddOptionSlot(
-			LOCTEXT("HighOrderSHLabel", "Include High-Order SH"),
+			LOCTEXT("HighOrderSHLabel", "带上高阶球谐"),
 			[this, bHasHighOrderSH]
 			{
 				return SAssignNew(IncludeHighOrderSHCheckBox, SCheckBox)
-				.ToolTipText(LOCTEXT("HighOrderSHTooltip", "Write per-splat higher-order spherical harmonic coefficients (f_rest_0..44) to the file."))
+				.ToolTipText(LOCTEXT("HighOrderSHTooltip", "把「颜色随视角变化」的数据也写进文件。\n带上文件会大很多；要在别的软件里继续用就打上。\n模型里没有的话这一项是灰的。"))
 				.IsChecked(bHasHighOrderSH ? ECheckBoxState::Checked : ECheckBoxState::Unchecked)
 				.IsEnabled(bHasHighOrderSH);
 			}
 		)
 		+ AddOptionSlot(
-			LOCTEXT("NormalsLabel", "Include Normals"),
+			LOCTEXT("NormalsLabel", "带上法线"),
 			[this, bHasNormals]
 			{
 				return SAssignNew(IncludeNormalsCheckBox, SCheckBox)
-				.ToolTipText(LOCTEXT("NormalsTooltip", "Write per-splat surface normals to the file."))
+				.ToolTipText(LOCTEXT("NormalsTooltip", "把每个面朝哪边的信息写进文件。\n没有它，导出去的文件在别的软件里就不能打灯光。\n模型里没有的话这一项是灰的。"))
 				.IsChecked(bHasNormals ? ECheckBoxState::Checked : ECheckBoxState::Unchecked)
 				.IsEnabled(bHasNormals);
 			}
 		)
 		+ AddOptionSlot(
-			LOCTEXT("MetallicRoughnessLabel", "Include Metallic/Roughness"),
+			LOCTEXT("MetallicRoughnessLabel", "带上金属度 / 粗糙度"),
 			[this, bHasMetallicRoughness]
 			{
 				return SAssignNew(IncludeMetallicRoughnessCheckBox, SCheckBox)
-				.ToolTipText(LOCTEXT("MetallicRoughnessTooltip", "Write per-splat metallic/roughness properties to the file."))
+				.ToolTipText(LOCTEXT("MetallicRoughnessTooltip", "把反光相关的金属度和粗糙度写进文件。\n模型里没有的话这一项是灰的。"))
 				.IsChecked(bHasMetallicRoughness ? ECheckBoxState::Checked : ECheckBoxState::Unchecked)
 				.IsEnabled(bHasMetallicRoughness);
 			}

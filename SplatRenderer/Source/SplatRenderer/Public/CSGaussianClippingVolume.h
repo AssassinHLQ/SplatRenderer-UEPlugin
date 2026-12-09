@@ -10,29 +10,38 @@
 #include "CSGaussianClippingVolume.generated.h"
 
 
-UCLASS(hidecategories = (Collision, Attachment, Physics, Volume, Brush, BrushBuilder))
+/**
+ * 裁剪框：把框里的模型挖掉（比如切掉一面墙看屋内）。
+ * 用法：从「放置 Actor」里拖出来，调好大小和位置就行。
+ */
+UCLASS(hidecategories = (Collision, Attachment, Physics, Volume, Brush, BrushBuilder), meta = (DisplayName = "泼溅裁剪框"))
 class SPLATRENDERER_API ACSGaussianClippingVolume : public AVolume
 {
 	GENERATED_BODY()
 public:
 
-	UPROPERTY(EditAnywhere, Category="Gaussian Splat Clipping Volume")
+	/** 关掉后这个框不起作用，但还留在场景里。 */
+	UPROPERTY(EditAnywhere, Category="泼溅裁剪框", meta = (DisplayName = "启用"))
 	bool bEnabled = true;
 
-	UPROPERTY(EditAnywhere, Category = "Gaussian Splat Clipping Volume")
+	/** 框里框外怎么算「要裁掉」。看下面的选项说明。 */
+	UPROPERTY(EditAnywhere, Category = "泼溅裁剪框", meta = (DisplayName = "怎么裁"))
 	EGaussianSplatClippingVolumeMode Mode = EGaussianSplatClippingVolumeMode::ClipAllInside;
 
-	UPROPERTY(EditAnywhere, Category = "Gaussian Splat Clipping Volume")
+	/** 框的形状。方框可以随便拉伸，球只能等比缩放。 */
+	UPROPERTY(EditAnywhere, Category = "泼溅裁剪框", meta = (DisplayName = "框的形状"))
 	EGaussianSplatClippingVolumeShape Shape = EGaussianSplatClippingVolumeShape::Box;
 
-	UPROPERTY(EditAnywhere, Category = "Gaussian Splat Clipping Volume")
+	/** 几个框叠在一起时谁说了算。数字大的优先。 */
+	UPROPERTY(EditAnywhere, Category = "泼溅裁剪框", meta = (DisplayName = "优先级（大的优先）"))
 	int32 Priority = 0;
 
-	// This culling volume will be applied to any Gaussian Splat component whose tags intersect with the MaskTags.
-	UPROPERTY(EditAnywhere, Category = "Gaussian Splat Clipping Volume", DisplayName="Tags")
+	/** 只有带这些标签的模型才会被这个框裁。留空 = 场景里所有模型都受影响。 */
+	UPROPERTY(EditAnywhere, Category = "泼溅裁剪框", DisplayName="只裁带这些标签的模型")
 	FGameplayTagContainer ClippingTags;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Gaussian Splat Clipping Volume", DisplayName = "Exact Match Only")
+	/** 关掉 = 标签沾边就算；打开 = 标签必须一模一样才算。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "泼溅裁剪框", DisplayName = "标签必须一模一样")
 	bool bClippingTagsExactMatchOnly = false;
 
 private:
